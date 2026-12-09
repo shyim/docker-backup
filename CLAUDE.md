@@ -100,6 +100,7 @@ docker-backup daemon \
   --notify=<name>=<dsn>               # Define notification provider with DSN
   --default-storage=<pool>            # Default pool name
   --poll-interval=30s                 # Container scan interval
+  --label-prefix=docker-backup        # Container label prefix (env: DOCKER_BACKUP_LABEL_PREFIX)
   --socket=/var/run/docker-backup.sock # Unix socket path
   --dashboard=:8080                   # Enable dashboard on address
   --dashboard.auth.basic=<path|creds> # Dashboard basic auth (htpasswd)

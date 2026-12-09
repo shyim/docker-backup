@@ -86,6 +86,10 @@ func (m *Manager) handleEvent(ctx context.Context, event events.Message) {
 	}
 }
 
+func (m *Manager) parseContainerLabels(container docker.ContainerInfo) (*config.ContainerConfig, error) {
+	return config.ParseLabels(m.config.EffectiveLabelPrefix(), container.ID, container.Name, container.Labels)
+}
+
 // syncContainers scans for containers and updates scheduled jobs
 func (m *Manager) syncContainers(ctx context.Context) error {
 	containers, err := m.dockerClient.ListContainers(ctx)
@@ -98,7 +102,7 @@ func (m *Manager) syncContainers(ctx context.Context) error {
 	for _, container := range containers {
 		seen[container.ID] = true
 
-		cfg, err := config.ParseLabels("docker-backup", container.ID, container.Name, container.Labels)
+		cfg, err := m.parseContainerLabels(container)
 		if err != nil {
 			slog.Warn("failed to parse container labels",
 				"container", container.Name,
@@ -179,7 +183,7 @@ func (m *Manager) addContainer(ctx context.Context, containerID string) {
 		return
 	}
 
-	cfg, err := config.ParseLabels("docker-backup", container.ID, container.Name, container.Labels)
+	cfg, err := m.parseContainerLabels(*container)
 	if err != nil {
 		slog.Debug("container not configured for backup", "container", container.Name, "error", err)
 		return
@@ -473,7 +477,7 @@ func (m *Manager) findContainerConfig(ctx context.Context, containerName string)
 
 	for _, container := range containers {
 		if container.Name == containerName {
-			cfg, err := config.ParseLabels("docker-backup", container.ID, container.Name, container.Labels)
+			cfg, err := m.parseContainerLabels(container)
 			if err != nil {
 				return nil, "", fmt.Errorf("failed to parse container labels: %w", err)
 			}

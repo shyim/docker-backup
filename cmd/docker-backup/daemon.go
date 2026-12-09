@@ -28,6 +28,7 @@ var daemonCmd = &cobra.Command{
 
 func init() {
 	daemonCmd.Flags().DurationVar(&cfg.PollInterval, "poll-interval", cfg.PollInterval, "How often to scan for container changes")
+	daemonCmd.Flags().StringVar(&cfg.LabelPrefix, "label-prefix", cfg.LabelPrefix, "Prefix for container labels (env: DOCKER_BACKUP_LABEL_PREFIX)")
 	daemonCmd.Flags().StringVar(&cfg.DefaultStorage, "default-storage", "", "Default storage pool name")
 	daemonCmd.Flags().StringVar(&cfg.TempDir, "temp-dir", os.TempDir(), "Temporary directory for backup files")
 	daemonCmd.Flags().StringArrayVar(&cfg.StorageArgs, "storage", []string{}, "Storage pool configuration (format: pool.option=value)")
@@ -46,9 +47,14 @@ func init() {
 func runDaemon(cmd *cobra.Command, args []string) error {
 	setupLogging()
 
+	if err := cfg.ResolveLabelPrefix(cmd.Flags().Changed("label-prefix")); err != nil {
+		return err
+	}
+
 	slog.Info("starting docker-backup daemon",
 		"docker_host", cfg.DockerHost,
 		"poll_interval", cfg.PollInterval,
+		"label_prefix", cfg.LabelPrefix,
 	)
 
 	if err := cfg.ParseStoragePools(); err != nil {

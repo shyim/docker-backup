@@ -192,6 +192,8 @@ func TestParseLabels_EnabledButNoConfigs(t *testing.T) {
 func TestParseLabels_CustomPrefix(t *testing.T) {
 	labels := map[string]string{
 		"my-backup.enable":      "true",
+		"my-backup.folder":      "prod",
+		"my-backup.notify":      "telegram",
 		"my-backup.db.type":     "postgres",
 		"my-backup.db.schedule": "0 3 * * *",
 	}
@@ -199,7 +201,51 @@ func TestParseLabels_CustomPrefix(t *testing.T) {
 	cfg, err := ParseLabels("my-backup", "abc123", "mycontainer", labels)
 	require.NoError(t, err)
 	assert.True(t, cfg.Enabled)
-	assert.Len(t, cfg.Backups, 1)
+	assert.Equal(t, "prod", cfg.Folder)
+	assert.Equal(t, []string{"telegram"}, cfg.Notify)
+	require.Len(t, cfg.Backups, 1)
+	assert.Equal(t, "db", cfg.Backups[0].Name)
+
+	// Default prefix should ignore labels under a custom prefix.
+	defaultCfg, err := ParseLabels(LabelPrefix, "abc123", "mycontainer", labels)
+	require.NoError(t, err)
+	assert.False(t, defaultCfg.Enabled)
+	assert.Empty(t, defaultCfg.Backups)
+}
+
+func TestParseLabels_CustomPrefixCoexistingWithDefault(t *testing.T) {
+	labels := map[string]string{
+		"docker-backup.enable":         "true",
+		"docker-backup.db.type":        "postgres",
+		"docker-backup.db.schedule":    "0 3 * * *",
+		"my-custom-foo.enable":         "true",
+		"my-custom-foo.files.type":     "volume",
+		"my-custom-foo.files.schedule": "0 4 * * *",
+	}
+
+	defaultCfg, err := ParseLabels(LabelPrefix, "abc123", "mycontainer", labels)
+	require.NoError(t, err)
+	assert.True(t, defaultCfg.Enabled)
+	require.Len(t, defaultCfg.Backups, 1)
+	assert.Equal(t, "db", defaultCfg.Backups[0].Name)
+	assert.Equal(t, "postgres", defaultCfg.Backups[0].BackupType)
+
+	customCfg, err := ParseLabels("my-custom-foo", "abc123", "mycontainer", labels)
+	require.NoError(t, err)
+	assert.True(t, customCfg.Enabled)
+	require.Len(t, customCfg.Backups, 1)
+	assert.Equal(t, "files", customCfg.Backups[0].Name)
+	assert.Equal(t, "volume", customCfg.Backups[0].BackupType)
+}
+
+func TestParseLabels_CustomPrefixErrorIncludesPrefix(t *testing.T) {
+	labels := map[string]string{
+		"my-custom-foo.enable": "true",
+	}
+
+	_, err := ParseLabels("my-custom-foo", "abc123", "mycontainer", labels)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "my-custom-foo.<name>.type=...")
 }
 
 func TestParseLabels_IgnoresUnrelatedLabels(t *testing.T) {
