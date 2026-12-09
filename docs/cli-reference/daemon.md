@@ -32,6 +32,7 @@ The daemon:
 |------|---------|-------------|
 | `--docker-host` | `unix:///var/run/docker.sock` | Docker daemon socket |
 | `--poll-interval` | `30s` | How often to scan for container changes |
+| `--label-prefix` | `docker-backup` | Prefix for container labels (env: `DOCKER_BACKUP_LABEL_PREFIX`) |
 
 ### Storage Configuration
 

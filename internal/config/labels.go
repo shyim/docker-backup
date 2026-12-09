@@ -27,8 +27,22 @@ type ContainerConfig struct {
 	Backups       []BackupConfig // One or more backup configurations
 }
 
-// LabelPrefix is the fixed prefix for all docker-backup labels
+// LabelPrefix is the default prefix for all docker-backup labels
 const LabelPrefix = "docker-backup"
+
+// ValidateLabelPrefix checks that a container label prefix is valid.
+func ValidateLabelPrefix(prefix string) error {
+	if prefix == "" {
+		return fmt.Errorf("label prefix cannot be empty")
+	}
+	if strings.HasPrefix(prefix, ".") || strings.HasSuffix(prefix, ".") {
+		return fmt.Errorf("invalid label prefix %q: cannot start or end with '.'", prefix)
+	}
+	if strings.ContainsAny(prefix, " \t\r\n=\x00") {
+		return fmt.Errorf("invalid label prefix %q: cannot contain whitespace, '=' or NUL", prefix)
+	}
+	return nil
+}
 
 // Label suffixes (appended to LabelPrefix)
 const (
@@ -86,7 +100,7 @@ func ParseLabels(prefix, containerID, containerName string, labels map[string]st
 	cfg.Backups = backups
 
 	if len(cfg.Backups) == 0 {
-		return nil, fmt.Errorf("container %s has backup enabled but no backup configurations found (use docker-backup.<name>.type=... format)", containerName)
+		return nil, fmt.Errorf("container %s has backup enabled but no backup configurations found (use %s.<name>.type=... format)", containerName, prefix)
 	}
 
 	return cfg, nil

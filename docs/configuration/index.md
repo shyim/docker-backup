@@ -18,6 +18,7 @@ docker-backup is configured through a combination of:
 docker-backup daemon \
   --docker-host=unix:///var/run/docker.sock \
   --poll-interval=30s \
+  --label-prefix=docker-backup \
   --socket=/var/run/docker-backup.sock \
   --storage=<pool>.<option>=<value> \
   --notify=<provider>.<option>=<value> \
@@ -34,6 +35,7 @@ docker-backup daemon \
 |------|---------|-------------|
 | `--docker-host` | `unix:///var/run/docker.sock` | Docker daemon socket |
 | `--poll-interval` | `30s` | How often to scan for container changes |
+| `--label-prefix` | `docker-backup` | Prefix for container labels (env: `DOCKER_BACKUP_LABEL_PREFIX`) |
 | `--socket` | `/var/run/docker-backup.sock` | Unix socket for CLI communication |
 | `--storage` | - | Storage pool configuration (repeatable) |
 | `--notify` | - | Notification provider configuration (repeatable) |
@@ -47,6 +49,14 @@ docker-backup daemon \
 ## Environment Variables
 
 All configuration can be set via environment variables. This is useful for passing secrets without exposing them in CLI arguments.
+
+### Label Prefix Configuration
+
+Set `DOCKER_BACKUP_LABEL_PREFIX` to change the container label prefix for a daemon instance (equivalent to `--label-prefix`, which takes precedence):
+
+```bash
+DOCKER_BACKUP_LABEL_PREFIX=my-custom-foo
+```
 
 ### Storage Configuration
 

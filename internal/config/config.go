@@ -14,6 +14,8 @@ const (
 	EnvStoragePrefix = EnvPrefix + "STORAGE_"
 	// EnvNotifyPrefix is the prefix for notification provider environment variables
 	EnvNotifyPrefix = EnvPrefix + "NOTIFY_"
+	// EnvLabelPrefix is the environment variable for the container label prefix
+	EnvLabelPrefix = EnvPrefix + "LABEL_PREFIX"
 )
 
 // Config holds the global application configuration
@@ -21,6 +23,7 @@ type Config struct {
 	// Docker settings
 	DockerHost   string
 	PollInterval time.Duration
+	LabelPrefix  string
 
 	// Storage settings
 	DefaultStorage string
@@ -67,11 +70,35 @@ func New() *Config {
 	return &Config{
 		DockerHost:   "unix:///var/run/docker.sock",
 		PollInterval: 30 * time.Second,
+		LabelPrefix:  LabelPrefix,
 		LogLevel:     "info",
 		LogFormat:    "text",
 		StoragePools: make(map[string]*StoragePool),
 		NotifyDSNs:   make(map[string]string),
 	}
+}
+
+// ResolveLabelPrefix resolves and validates the container label prefix.
+// CLI flags take precedence over DOCKER_BACKUP_LABEL_PREFIX, falling back to LabelPrefix when unset.
+func (c *Config) ResolveLabelPrefix(flagSet bool) error {
+	if !flagSet {
+		if envPrefix := os.Getenv(EnvLabelPrefix); envPrefix != "" {
+			c.LabelPrefix = envPrefix
+		} else if c.LabelPrefix == "" {
+			c.LabelPrefix = LabelPrefix
+		}
+	}
+
+	c.LabelPrefix = strings.TrimSpace(c.LabelPrefix)
+	return ValidateLabelPrefix(c.LabelPrefix)
+}
+
+// EffectiveLabelPrefix returns the configured label prefix, falling back to LabelPrefix if unset.
+func (c *Config) EffectiveLabelPrefix() string {
+	if c != nil && c.LabelPrefix != "" {
+		return c.LabelPrefix
+	}
+	return LabelPrefix
 }
 
 // LoadSessionSecret loads the session secret from the environment variable

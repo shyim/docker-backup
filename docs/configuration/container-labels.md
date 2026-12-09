@@ -16,7 +16,7 @@ docker-backup.<config-name>.<option>=<value>
 
 Where:
 
-- `docker-backup` is the fixed label prefix
+- `docker-backup` is the default label prefix (configurable via `--label-prefix` or `DOCKER_BACKUP_LABEL_PREFIX`)
 - `<config-name>` is a unique name for this backup configuration
 - `<option>` is the configuration option
 
@@ -129,6 +129,34 @@ labels:
   - docker-backup.db.schedule=0 3 * * *
   - docker-backup.db.storage=s3-offsite
 ```
+
+## Custom Label Prefix (Multiple Instances)
+
+You can run multiple `docker-backup` instances targeting different sets of containers by setting a custom label prefix via `--label-prefix` or the `DOCKER_BACKUP_LABEL_PREFIX` environment variable (CLI flag takes precedence).
+
+```yaml title="compose.yml"
+services:
+  docker-backup-prod:
+    image: ghcr.io/shyim/docker-backup:latest
+    command:
+      - daemon
+      - --storage=local.type=local
+      - --storage=local.path=/backups
+    environment:
+      DOCKER_BACKUP_LABEL_PREFIX: backup-prod
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - prod-backups:/backups
+
+  app-db:
+    image: postgres:16
+    labels:
+      - backup-prod.enable=true
+      - backup-prod.db.type=postgres
+      - backup-prod.db.schedule=0 3 * * *
+```
+
+With `DOCKER_BACKUP_LABEL_PREFIX=backup-prod` (or `--label-prefix=backup-prod`), that instance only discovers containers labeled with `backup-prod.*` and ignores containers using the default `docker-backup.*` prefix or other custom prefixes.
 
 ## Grouping Backups by Stack
 
