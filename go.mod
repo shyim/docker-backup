@@ -17,7 +17,7 @@ require (
 	github.com/go-sql-driver/mysql v1.9.3
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.9.2
-	github.com/klauspost/compress v1.18.7
+	github.com/klauspost/compress v1.20.2
 	github.com/robfig/cron/v3 v3.0.1
 	github.com/shyim/go-notifier v0.0.0-20251223183227-809571f6fdd6
 	github.com/spf13/cobra v1.10.2
