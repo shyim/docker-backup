@@ -59,6 +59,40 @@ func TestLocalStorageType_Create_CreatesDirectory(t *testing.T) {
 	assert.DirExists(t, newDir)
 }
 
+func TestLocalStorage_RejectsUnsafeKeys(t *testing.T) {
+	parent := t.TempDir()
+	base := filepath.Join(parent, "backups")
+	outside := filepath.Join(parent, "outside")
+	require.NoError(t, os.Mkdir(base, 0755))
+	require.NoError(t, os.Mkdir(outside, 0755))
+	target := filepath.Join(outside, "file")
+	require.NoError(t, os.WriteFile(target, []byte("original"), 0600))
+	require.NoError(t, os.Symlink(outside, filepath.Join(base, "link")))
+	store := &LocalStorage{basePath: base}
+
+	for _, key := range []string{"", ".", "..", target, "../outside/file", "nested/../../outside/file", "link/file"} {
+		t.Run(key, func(t *testing.T) {
+			_, err := store.Get(t.Context(), key)
+			require.Error(t, err)
+			require.Error(t, store.Store(t.Context(), key, strings.NewReader("replacement")))
+			require.Error(t, store.Delete(t.Context(), key))
+			data, err := os.ReadFile(target)
+			require.NoError(t, err)
+			assert.Equal(t, "original", string(data))
+			assert.DirExists(t, base)
+		})
+	}
+}
+
+func TestLocalStorage_DeleteStopsAtBaseWithTrailingSeparator(t *testing.T) {
+	base := t.TempDir()
+	store := &LocalStorage{basePath: base + string(filepath.Separator)}
+	require.NoError(t, store.Store(t.Context(), "nested/file", strings.NewReader("backup")))
+	require.NoError(t, store.Delete(t.Context(), "nested/file"))
+	assert.NoDirExists(t, filepath.Join(base, "nested"))
+	assert.DirExists(t, base)
+}
+
 func TestLocalStorage_Store(t *testing.T) {
 	tmpDir := t.TempDir()
 	storage := &LocalStorage{basePath: tmpDir}

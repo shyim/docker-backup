@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -48,18 +49,29 @@ type LocalStorage struct {
 	poolName string
 }
 
+// Require a relative file key without dot segments. Root also confines symlink resolution.
+func (l *LocalStorage) openRootForKey(key string) (*os.Root, error) {
+	if key == "." || !filepath.IsLocal(key) || !fs.ValidPath(filepath.ToSlash(key)) {
+		return nil, fmt.Errorf("invalid backup key %q", key)
+	}
+	return os.OpenRoot(l.basePath)
+}
+
 // Store saves backup data to the local filesystem
 func (l *LocalStorage) Store(ctx context.Context, key string, reader io.Reader) error {
-	fullPath := filepath.Join(l.basePath, key)
+	root, err := l.openRootForKey(key)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
 
 	// Create parent directories
-	dir := filepath.Dir(fullPath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := root.MkdirAll(filepath.Dir(key), 0755); err != nil {
 		return fmt.Errorf("failed to create directories: %w", err)
 	}
 
 	// Create file
-	file, err := os.Create(fullPath)
+	file, err := root.Create(key)
 	if err != nil {
 		return fmt.Errorf("failed to create file: %w", err)
 	}
@@ -70,7 +82,7 @@ func (l *LocalStorage) Store(ctx context.Context, key string, reader io.Reader) 
 	// Copy data
 	_, err = io.Copy(file, reader)
 	if err != nil {
-		_ = os.Remove(fullPath) // Clean up on failure
+		_ = root.Remove(key) // Clean up on failure
 		return fmt.Errorf("failed to write file: %w", err)
 	}
 
@@ -79,7 +91,6 @@ func (l *LocalStorage) Store(ctx context.Context, key string, reader io.Reader) 
 
 // List returns all backups matching the prefix
 func (l *LocalStorage) List(ctx context.Context, prefix string) ([]storage.BackupFile, error) {
-	searchPath := filepath.Join(l.basePath, prefix)
 	var files []storage.BackupFile
 
 	err := filepath.Walk(l.basePath, func(path string, info os.FileInfo, err error) error {
@@ -132,10 +143,6 @@ func (l *LocalStorage) List(ctx context.Context, prefix string) ([]storage.Backu
 		return files[i].LastModified.After(files[j].LastModified)
 	})
 
-	if _, err := os.Stat(searchPath); os.IsNotExist(err) {
-		return files, nil
-	}
-
 	return files, nil
 }
 
@@ -155,9 +162,13 @@ func matchesPrefix(key, prefix string) bool {
 
 // Delete removes a backup file
 func (l *LocalStorage) Delete(ctx context.Context, key string) error {
-	fullPath := filepath.Join(l.basePath, key)
+	root, err := l.openRootForKey(key)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
 
-	if err := os.Remove(fullPath); err != nil {
+	if err := root.Remove(key); err != nil {
 		if os.IsNotExist(err) {
 			return nil // Already deleted
 		}
@@ -165,12 +176,10 @@ func (l *LocalStorage) Delete(ctx context.Context, key string) error {
 	}
 
 	// Try to clean up empty parent directories
-	dir := filepath.Dir(fullPath)
-	for dir != l.basePath {
-		if err := os.Remove(dir); err != nil {
+	for dir := filepath.Dir(key); dir != "."; dir = filepath.Dir(dir) {
+		if err := root.Remove(dir); err != nil {
 			break // Directory not empty or other error
 		}
-		dir = filepath.Dir(dir)
 	}
 
 	return nil
@@ -178,9 +187,13 @@ func (l *LocalStorage) Delete(ctx context.Context, key string) error {
 
 // Get retrieves a backup file for reading
 func (l *LocalStorage) Get(ctx context.Context, key string) (io.ReadCloser, error) {
-	fullPath := filepath.Join(l.basePath, key)
+	root, err := l.openRootForKey(key)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
 
-	file, err := os.Open(fullPath)
+	file, err := root.Open(key)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open file: %w", err)
 	}
