@@ -1,11 +1,14 @@
 package clickhouse
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/klauspost/compress/zstd"
@@ -69,11 +72,7 @@ func (c *ClickHouseBackup) Backup(ctx context.Context, container *docker.Contain
 		return fmt.Errorf("failed to configure backup path: %w", err)
 	}
 
-	_, _ = dockerClient.Exec(ctx, container.ID, []string{"rm", "-rf", backupTmpDir}, nil)
-
-	defer func() {
-		_, _ = dockerClient.Exec(ctx, container.ID, []string{"rm", "-rf", backupPath}, nil)
-	}()
+	defer removeStagingDir(ctx, dockerClient, container.ID, backupPath)
 
 	databases, err := c.getDatabases(ctx, container, dockerClient, user, password)
 	if err != nil {
@@ -94,27 +93,21 @@ func (c *ClickHouseBackup) Backup(ctx context.Context, container *docker.Contain
 		return fmt.Errorf("backup failed: %w", err)
 	}
 
+	archive, err := dockerClient.CopyFromContainer(ctx, container.ID, backupPath)
+	if err != nil {
+		return fmt.Errorf("failed to open backup archive: %w", err)
+	}
+	defer func() { _ = archive.Close() }()
+
 	zstdWriter, err := zstd.NewWriter(w)
 	if err != nil {
 		return fmt.Errorf("failed to create zstd writer: %w", err)
 	}
-	defer func() {
+	if _, err := io.Copy(zstdWriter, archive); err != nil {
 		_ = zstdWriter.Close()
-	}()
-
-	exitCode, err := dockerClient.ExecWithOutput(ctx, container.ID,
-		[]string{"tar", "-c", "-C", backupTmpDir, backupID},
-		zstdWriter,
-	)
-	if err != nil {
 		return fmt.Errorf("failed to stream backup: %w", err)
 	}
-
-	if exitCode != 0 {
-		return fmt.Errorf("tar failed with exit code %d", exitCode)
-	}
-
-	return nil
+	return zstdWriter.Close()
 }
 
 func (c *ClickHouseBackup) Restore(ctx context.Context, container *docker.ContainerInfo, dockerClient *docker.Client, r io.Reader) error {
@@ -126,14 +119,14 @@ func (c *ClickHouseBackup) Restore(ctx context.Context, container *docker.Contai
 	restoreID := uuid.New().String()
 	restorePath := backupTmpDir + "/" + restoreID
 
-	defer func() {
-		_, _ = dockerClient.Exec(ctx, container.ID, []string{"rm", "-rf", restorePath}, nil)
-	}()
+	if err := c.ensureBackupPathAllowed(ctx, container, dockerClient); err != nil {
+		return fmt.Errorf("failed to configure backup path: %w", err)
+	}
 
-	result, err := dockerClient.Exec(ctx, container.ID, []string{"mkdir", "-p", backupTmpDir}, nil)
-	if err != nil || result.ExitCode != 0 {
+	if _, err := stagingCommand(ctx, dockerClient, container.ID, []string{"mkdir", "-p", restorePath}, "mkdir --parents "+restorePath); err != nil {
 		return fmt.Errorf("failed to create temp directory: %w", err)
 	}
+	defer removeStagingDir(ctx, dockerClient, container.ID, restorePath)
 
 	zstdReader, err := zstd.NewReader(r)
 	if err != nil {
@@ -141,32 +134,19 @@ func (c *ClickHouseBackup) Restore(ctx context.Context, container *docker.Contai
 	}
 	defer zstdReader.Close()
 
-	result, err = dockerClient.Exec(ctx, container.ID,
-		[]string{"tar", "-x", "-C", backupTmpDir},
-		zstdReader,
-	)
-	if err != nil {
+	if err := dockerClient.CopyToContainer(ctx, container.ID, restorePath, zstdReader); err != nil {
 		return fmt.Errorf("failed to extract backup: %w", err)
 	}
 
-	if result.ExitCode != 0 {
-		return fmt.Errorf("tar extract failed with exit code %d: %s", result.ExitCode, result.Output)
-	}
-
-	result, err = dockerClient.Exec(ctx, container.ID, []string{"ls", backupTmpDir}, nil)
+	output, err := stagingCommand(ctx, dockerClient, container.ID, []string{"ls", restorePath}, "ls "+restorePath)
 	if err != nil {
 		return fmt.Errorf("failed to list backup directory: %w", err)
 	}
-
-	backupSubdir := strings.TrimSpace(result.Output)
-	if backupSubdir == "" {
-		return fmt.Errorf("backup archive is empty")
+	backupSubdir := strings.TrimSpace(output)
+	if err := uuid.Validate(backupSubdir); err != nil {
+		return fmt.Errorf("expected a single backup UUID directory: %w", err)
 	}
-
-	backupSubdir = strings.Split(backupSubdir, "\n")[0]
-	backupSubdir = strings.TrimSpace(backupSubdir)
-
-	fullBackupPath := backupTmpDir + "/" + backupSubdir
+	fullBackupPath := restorePath + "/" + backupSubdir
 
 	query := fmt.Sprintf("RESTORE ALL FROM File('%s/') SETTINGS allow_non_empty_tables=true", fullBackupPath)
 	if err := c.execQuery(ctx, container, dockerClient, user, password, query); err != nil {
@@ -298,25 +278,46 @@ func (c *ClickHouseBackup) execQueryWithOutput(ctx context.Context, container *d
 // Without this, BACKUP TO File('/tmp/docker-backup/...') fails with BAD_ARGUMENTS.
 func (c *ClickHouseBackup) ensureBackupPathAllowed(ctx context.Context, container *docker.ContainerInfo, dockerClient *docker.Client) error {
 	configXML := `<clickhouse><backups><allowed_path>/tmp/docker-backup/</allowed_path></backups></clickhouse>`
-	configPath := "/etc/clickhouse-server/config.d/docker_backup_allowed_path.xml"
-
-	result, err := dockerClient.Exec(ctx, container.ID,
-		[]string{"sh", "-c", fmt.Sprintf("echo '%s' > %s", configXML, configPath)},
-		nil,
-	)
-	if err != nil {
+	var archive bytes.Buffer
+	tw := tar.NewWriter(&archive)
+	header := &tar.Header{Name: "docker_backup_allowed_path.xml", Mode: 0644, ModTime: time.Now(), Size: int64(len(configXML))}
+	if err := tw.WriteHeader(header); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(tw, configXML); err != nil {
+		return err
+	}
+	if err := tw.Close(); err != nil {
+		return err
+	}
+	if err := dockerClient.CopyToContainer(ctx, container.ID, "/etc/clickhouse-server/config.d", &archive); err != nil {
 		return fmt.Errorf("failed to write backup config: %w", err)
 	}
-	if result.ExitCode != 0 {
-		return fmt.Errorf("failed to write backup config: %s", result.Output)
-	}
 
-	_, _ = dockerClient.Exec(ctx, container.ID,
-		[]string{"clickhouse-client", "--query", "SYSTEM RELOAD CONFIG"},
-		nil,
-	)
-
+	user, password := c.getCredentials(container.Env)
+	// The path may already be configured for a user without RELOAD CONFIG privileges.
+	_ = c.execQuery(ctx, container, dockerClient, user, password, "SYSTEM RELOAD CONFIG")
 	return nil
+}
+
+// Recent minimal images ship clickhouse disks instead of coreutils.
+// Only use internally generated staging paths in disk queries.
+func stagingCommand(ctx context.Context, client *docker.Client, id string, cmd []string, query string) (string, error) {
+	result, err := client.Exec(ctx, id, cmd, nil)
+	if err != nil || result.ExitCode != 0 {
+		result, err = client.Exec(ctx, id, []string{"clickhouse", "disks", "--disk", "local", "--query", query}, nil)
+		if err != nil {
+			return "", err
+		}
+	}
+	if result.ExitCode != 0 {
+		return "", fmt.Errorf("%s failed: %s", cmd[0], result.Output)
+	}
+	return result.Output, nil
+}
+
+func removeStagingDir(ctx context.Context, client *docker.Client, id, dir string) {
+	_, _ = stagingCommand(ctx, client, id, []string{"rm", "-rf", dir}, "remove --recursive "+dir)
 }
 
 func (c *ClickHouseBackup) buildClientCmd(user, password, query string) []string {
