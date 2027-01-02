@@ -142,22 +142,17 @@ func TestUpdateJob(t *testing.T) {
 	s.Start()
 	defer s.Stop()
 
-	_ = s.AddJob("container1", "0 3 * * *", func(ctx context.Context) {})
+	// Different minutes distinguish the schedules even when both next runs
+	// fall in the same hour.
+	require.NoError(t, s.AddJob("container1", "0 3 * * *", func(ctx context.Context) {}))
+	initial := s.ListJobs()["container1"].NextRun
+	require.Equal(t, 3, initial.Hour())
+	require.Equal(t, 0, initial.Minute())
 
-	// Get initial next run time
-	jobs := s.ListJobs()
-	initialNextRun := jobs["container1"].NextRun
-
-	// Update to a different schedule
-	err := s.UpdateJob("container1", "0 * * * *", func(ctx context.Context) {})
-	require.NoError(t, err)
-
-	// Next run should be different (hourly vs daily)
-	jobs = s.ListJobs()
-	newNextRun := jobs["container1"].NextRun
-
-	// The hourly schedule should have an earlier next run than daily
-	assert.True(t, newNextRun.Before(initialNextRun), "hourly schedule should have earlier next run than daily")
+	require.NoError(t, s.UpdateJob("container1", "15 * * * *", func(ctx context.Context) {}))
+	next := s.ListJobs()["container1"].NextRun
+	assert.Equal(t, 15, next.Minute())
+	assert.WithinDuration(t, time.Now(), next, time.Hour)
 }
 
 func TestScheduler_ConcurrentAccess(t *testing.T) {

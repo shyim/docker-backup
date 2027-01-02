@@ -39,7 +39,7 @@ jobs:
         run: go mod download
 
       - name: Run tests
-        run: sudo go test ./... -v
+        run: go test -count=1 -v ./...
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v5
