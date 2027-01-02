@@ -18,6 +18,10 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
+// A bare sleep as PID 1 ignores SIGTERM, exhausting Docker's stop timeout
+// on every backup, restore and test cleanup.
+const waitForStop = "trap 'exit 0' TERM; sleep 3600 & wait"
+
 func TestVolumeBackup_Name(t *testing.T) {
 	v := &VolumeBackup{}
 	assert.Equal(t, "volume", v.Name())
@@ -116,7 +120,7 @@ func TestVolumeBackup_Integration(t *testing.T) {
 	// Start a simple alpine container with a named volume
 	req := testcontainers.ContainerRequest{
 		Image: "alpine:latest",
-		Cmd:   []string{"sleep", "3600"},
+		Cmd:   []string{"sh", "-c", waitForStop},
 		Mounts: testcontainers.ContainerMounts{
 			testcontainers.VolumeMount(volumeName, "/data"),
 		},
@@ -244,7 +248,7 @@ func TestVolumeBackup_MultipleVolumes(t *testing.T) {
 	// Start container with two named volumes
 	req := testcontainers.ContainerRequest{
 		Image: "alpine:latest",
-		Cmd:   []string{"sleep", "3600"},
+		Cmd:   []string{"sh", "-c", waitForStop},
 		Mounts: testcontainers.ContainerMounts{
 			testcontainers.VolumeMount(volumeName1, "/data1"),
 			testcontainers.VolumeMount(volumeName2, "/data2"),
@@ -342,7 +346,7 @@ func TestVolumeBackup_LargeFiles(t *testing.T) {
 
 	req := testcontainers.ContainerRequest{
 		Image: "alpine:latest",
-		Cmd:   []string{"sleep", "3600"},
+		Cmd:   []string{"sh", "-c", waitForStop},
 		Mounts: testcontainers.ContainerMounts{
 			testcontainers.VolumeMount(volumeName, "/data"),
 		},
@@ -424,7 +428,7 @@ func TestVolumeBackup_SpecialFilenames(t *testing.T) {
 
 	req := testcontainers.ContainerRequest{
 		Image: "alpine:latest",
-		Cmd:   []string{"sleep", "3600"},
+		Cmd:   []string{"sh", "-c", waitForStop},
 		Mounts: testcontainers.ContainerMounts{
 			testcontainers.VolumeMount(volumeName, "/data"),
 		},
@@ -507,7 +511,7 @@ func TestVolumeBackup_Symlinks(t *testing.T) {
 
 	req := testcontainers.ContainerRequest{
 		Image: "alpine:latest",
-		Cmd:   []string{"sleep", "3600"},
+		Cmd:   []string{"sh", "-c", waitForStop},
 		Mounts: testcontainers.ContainerMounts{
 			testcontainers.VolumeMount(volumeName, "/data"),
 		},
@@ -597,7 +601,7 @@ func TestVolumeBackup_EmptyVolume(t *testing.T) {
 
 	req := testcontainers.ContainerRequest{
 		Image: "alpine:latest",
-		Cmd:   []string{"sleep", "3600"},
+		Cmd:   []string{"sh", "-c", waitForStop},
 		Mounts: testcontainers.ContainerMounts{
 			testcontainers.VolumeMount(volumeName, "/data"),
 		},
@@ -651,7 +655,7 @@ func TestVolumeBackup_DeepDirectoryStructure(t *testing.T) {
 
 	req := testcontainers.ContainerRequest{
 		Image: "alpine:latest",
-		Cmd:   []string{"sleep", "3600"},
+		Cmd:   []string{"sh", "-c", waitForStop},
 		Mounts: testcontainers.ContainerMounts{
 			testcontainers.VolumeMount(volumeName, "/data"),
 		},
@@ -727,7 +731,7 @@ func TestVolumeBackup_ArchiveContainsFiles(t *testing.T) {
 
 	req := testcontainers.ContainerRequest{
 		Image: "alpine:latest",
-		Cmd:   []string{"sleep", "3600"},
+		Cmd:   []string{"sh", "-c", waitForStop},
 		Mounts: testcontainers.ContainerMounts{
 			testcontainers.VolumeMount(volumeName, "/data"),
 		},

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"fmt"
 	"testing"
 	"time"
 
@@ -12,6 +11,7 @@ import (
 	"github.com/shyim/docker-backup/internal/docker"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/testcontainers/testcontainers-go"
 	chmodule "github.com/testcontainers/testcontainers-go/modules/clickhouse"
 )
 
@@ -176,7 +176,7 @@ func TestClickHouseBackup_Integration(t *testing.T) {
 	)
 	require.NoError(t, err)
 	defer func() {
-		if err := chContainer.Terminate(ctx); err != nil {
+		if err := chContainer.Terminate(ctx, testcontainers.StopTimeout(0)); err != nil {
 			t.Logf("failed to terminate container: %v", err)
 		}
 	}()
@@ -250,7 +250,7 @@ func TestClickHouseBackup_SpecificDatabase(t *testing.T) {
 	)
 	require.NoError(t, err)
 	defer func() {
-		if err := chContainer.Terminate(ctx); err != nil {
+		if err := chContainer.Terminate(ctx, testcontainers.StopTimeout(0)); err != nil {
 			t.Logf("failed to terminate container: %v", err)
 		}
 	}()
@@ -331,7 +331,7 @@ func TestClickHouseBackup_LargeData(t *testing.T) {
 	)
 	require.NoError(t, err)
 	defer func() {
-		if err := chContainer.Terminate(ctx); err != nil {
+		if err := chContainer.Terminate(ctx, testcontainers.StopTimeout(0)); err != nil {
 			t.Logf("failed to terminate container: %v", err)
 		}
 	}()
@@ -370,11 +370,12 @@ func TestClickHouseBackup_LargeData(t *testing.T) {
 	`)
 	require.NoError(t, err)
 
-	for i := 0; i < 1000; i++ {
-		_, err = db.Exec(`INSERT INTO testdb.large_data (id, data) VALUES (?, ?)`,
-			i, fmt.Sprintf("This is test data row %d with some additional content to make it larger", i))
-		require.NoError(t, err)
-	}
+	_, err = db.Exec(`
+		INSERT INTO testdb.large_data (id, data)
+		SELECT number, concat('This is test data row ', toString(number), ' with some additional content to make it larger')
+		FROM numbers(1000)
+	`)
+	require.NoError(t, err)
 
 	c := &ClickHouseBackup{}
 	var backupBuffer bytes.Buffer
